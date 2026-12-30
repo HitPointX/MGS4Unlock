@@ -108,7 +108,7 @@ code hooks. Do not use it in any online mode.
 VERSION
 -------
 
-Built for game build [Code]a84606af, dated 2026-08-25.
+Built for game build [Code]6d450a00, dated 2026-10-27 (Steam build 26451734).
 
 Signatures are tied to the game's code layout, so a game update may stop the
 mod finding what it needs. It is designed to fail loudly rather than quietly:
