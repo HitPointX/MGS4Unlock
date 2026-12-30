@@ -1,4 +1,5 @@
 #include "mgs4/character.h"
+#include "mgs4/motiontrace.h"
 
 #include <atomic>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/module.h"
+#include "mgs4/frametiming.h"
 
 // Character control timing.
 //
@@ -43,13 +45,6 @@
 
 namespace
 {
-    constexpr const char* kFrameTimeUpdateSignature =
-        "40 53 48 83 EC 20 83 3D ?? ?? ?? ?? 00 BB";
-
-    // Both live in the frame timing struct the cutscene fix already resolves.
-    constexpr ptrdiff_t kFrameDeltaOffset = 0x18;
-    constexpr ptrdiff_t kTickDelta300Offset = 0x24;
-
     constexpr double kCharacterTickRate = 300.0;
 
     SafetyHookInline g_frameTimeUpdate{};
@@ -65,6 +60,7 @@ namespace
     void __fastcall FrameTimeUpdateHook()
     {
         g_frameTimeUpdate.unsafe_call();
+        mgs4::motion_trace::OnFrame();
 
         if (!g_frameDeltaSeconds || !g_frameTickDelta300)
             return;
@@ -90,35 +86,24 @@ namespace
     }
 } // namespace
 
-bool mgs4::InstallCharacterTiming(const void* frameTimingStruct)
+bool mgs4::InstallCharacterTiming()
 {
-    if (!frameTimingStruct)
+    // The frame-time update and both fields are resolved, and cross-checked
+    // against each other, by the frame timing module. That check is what
+    // makes the signature on the update safe to hook: it has to be the
+    // function that writes the 300 Hz tick, not merely one shaped like it.
+    const frame_timing::Layout& timing = frame_timing::Get();
+    if (!timing.valid() || !timing.frameTimeUpdate)
     {
         logging::Error("character: the frame timing struct is unavailable");
         return false;
     }
 
-    const auto* base = static_cast<const uint8_t*>(frameTimingStruct);
-    g_frameDeltaSeconds = reinterpret_cast<const float*>(base + kFrameDeltaOffset);
-    g_frameTickDelta300 =
-        reinterpret_cast<int32_t*>(const_cast<uint8_t*>(base) + kTickDelta300Offset);
+    g_frameDeltaSeconds = timing.frameDeltaSeconds;
+    g_frameTickDelta300 = timing.tickDelta300;
 
-    logging::Address("frameTickDelta300", reinterpret_cast<uintptr_t>(g_frameTickDelta300));
-
-    const module_info::Section& text = module_info::Text();
-    const size_t matches = memory::CountMatches(text, kFrameTimeUpdateSignature);
-    if (matches != 1)
-    {
-        logging::Error("character: the frame-time update signature matched {} times, expected 1",
-                       matches);
-        return false;
-    }
-
-    uint8_t* update = memory::Scan(text, kFrameTimeUpdateSignature);
-    logging::Address("frameTimeUpdate", reinterpret_cast<uintptr_t>(update));
-
-    g_frameTimeUpdate =
-        safetyhook::create_inline(update, reinterpret_cast<void*>(&FrameTimeUpdateHook));
+    g_frameTimeUpdate = safetyhook::create_inline(timing.frameTimeUpdate,
+                                                  reinterpret_cast<void*>(&FrameTimeUpdateHook));
     if (!g_frameTimeUpdate)
     {
         logging::Error("character: failed to hook the frame-time update");

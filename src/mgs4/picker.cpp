@@ -14,7 +14,7 @@
 
 // The in-game framerate picker is driven by a -1-terminated int32 array in
 // .data holding the selectable rates. On build [Code]a84606af it reads
-// {30, 40, 60, -1} and sits at RVA 0x1b08de8.
+// {30, 40, 60, -1} and sits at RVA 0x145ac38.
 //
 // Two things make this a one-word patch rather than a menu reverse-engineering
 // job. First, .data is not covered by the Steam DRM stub (only .text is
@@ -41,17 +41,23 @@ namespace
     constexpr ptrdiff_t kClampOffset = 0xB4;                          // cmp ecx,0x3c
     constexpr ptrdiff_t kClampStoreOffset = 0x1A;                     // mov [rip+d],ecx
     constexpr std::array<uint8_t, 3> kClampFirstInstruction = {0x83, 0xF9, 0x3C};
+    constexpr std::array<uint8_t, 2> kClampStoreInstruction = {0x89, 0x0D};
 
     SafetyHookMid g_clampBypass{};
     int g_clampAllowedValue = 0;
+    uintptr_t g_clampStore = 0;
 
     void ClampBypassHook(SafetyHookContext& ctx)
     {
         // ecx holds the parsed value at this point. Anything other than our one
         // allowed value falls through unchanged, so the stock 30/40/60 clamping
         // still applies to everything else.
+        //
+        // The resume address has to be absolute. On entry ctx.rip points at the
+        // hook's trampoline rather than at the hooked instruction, so an offset
+        // added to it lands past the end of the trampoline and crashes.
         if (static_cast<int32_t>(ctx.rcx & 0xFFFFFFFF) == g_clampAllowedValue)
-            ctx.rip += kClampStoreOffset;
+            ctx.rip = g_clampStore;
     }
 
     // Extending the picker beyond the stock three entries.
@@ -96,7 +102,7 @@ namespace
             buffer[i] = static_cast<int32_t>(settings.pickerValues[i]);
     }
 
-    constexpr uintptr_t kKnownTableRva = 0x1b08de8;
+    constexpr uintptr_t kKnownTableRva = 0x145ac38;
 
     // entries[3] is the engine's memoized target framerate, -1 until resolved.
     constexpr size_t kCachedTargetIndex = 3;
@@ -355,7 +361,16 @@ bool mgs4::InstallFramerateClampBypass(int allowed)
     logging::Address("framerateClampFunction", reinterpret_cast<uintptr_t>(function));
     logging::Address("framerateClampSite", reinterpret_cast<uintptr_t>(clamp));
 
+    uint8_t* store = clamp + kClampStoreOffset;
+    if (std::memcmp(store, kClampStoreInstruction.data(), kClampStoreInstruction.size()) != 0)
+    {
+        logging::Error("picker: expected mov [rip+d],ecx after the clamp, found {:02X} {:02X}",
+                       store[0], store[1]);
+        return false;
+    }
+
     g_clampAllowedValue = allowed;
+    g_clampStore = reinterpret_cast<uintptr_t>(store);
     g_clampBypass = safetyhook::create_mid(clamp, &ClampBypassHook);
     if (!g_clampBypass)
     {

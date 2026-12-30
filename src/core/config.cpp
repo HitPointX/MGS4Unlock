@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <fstream>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -11,6 +12,9 @@
 namespace
 {
     config::Settings g_settings;
+    std::filesystem::path g_file;
+    std::filesystem::path g_directory;
+    std::filesystem::file_time_type g_lastWrite{};
 
     constexpr const char* kDefaultFile = R"(; MGS4Unlock configuration.
 
@@ -35,11 +39,21 @@ PatchPicker = true
 ; cutscenes run at double speed above 60 fps.
 GateCutscenes = true
 
-; Normalises the camera turn smoothing above 60 fps. The camera settles towards
-; where the stick points by a fixed fraction per frame, so above 60 it settles
-; sooner. Most obvious crawling through a duct, where it reads as the stick
-; being far too sensitive.
+; Normalises the player camera above 60 fps: stick turning, the look-around
+; offset, leaning, and the camera swinging back behind you. Without this they
+; all run faster the higher the framerate. Most obvious crawling through a duct,
+; where the camera reads as far too sensitive.
 FixCameraTurnRate = true
+
+; Corrects timers that count in 60 Hz units. Above 60 fps they round to zero on
+; every frame and never advance, so scripted moments that wait on one stall:
+; an enemy that should walk off stands still, a timed sequence never ends.
+FixActionTimers = true
+
+; Keeps button-mash prompts at their stock difficulty. Without this, the presses
+; needed are counted over a quarter of the time at 240 fps, which makes them
+; much harder to clear.
+GateMashInput = true
 
 ; Corrects character movement and animation speed above 60 fps. Without this,
 ; animation runs slow, slightly at 120 and noticeably at 240.
@@ -61,6 +75,44 @@ ClothMode = delta
 ; animation moving them advances at 60 Hz while the cloth simulates faster.
 ClothFollowsCutscene = true
 
+; How the direct cloth solver is timed. It drives some coats and accessories,
+; and stock it moves four times too fast at 240.
+;   gate  - simulate on native 60 Hz ticks, republish in between (default)
+;   delta - simulate every frame with the real frame time
+;   stock - leave it as shipped
+DirectClothTiming = gate
+
+; Give hair and chains other than Snake's bandana the real frame time. Without
+; this they move four times too fast at 240 outside cutscenes.
+HairFollowsFrameTime = true
+
+; Hold Snake's bandana to the cutscene's 60 Hz rate during cutscenes. Off by
+; default, because a bandana updated at 60 Hz trails behind a head that moves
+; every frame, as it does riding a vehicle, and reads as floating.
+BandanaFollowsCutscene = false
+
+; Hold other hair and chains to the cutscene's 60 Hz rate during cutscenes. Off
+; by default: on the frames hair is not simulated it snaps back to its animated
+; pose and flickers.
+HairFollowsCutscene = false
+
+; While strip cloth (hair strands, straps, dangling gear) runs at 60 Hz, give it
+; its last simulated pose on the frames in between instead of letting it snap
+; back to its animated pose. Without this it flickers.
+ClothHoldPose = true
+
+; Run hair (Snake's bandana, Otacon's bangs) at 60 Hz, holding its last pose,
+; carried along with the head, on the frames in between.
+HairHoldPose = true
+
+; Give the second resident cloth solver (Naomi's hair, among others) the real
+; frame time instead of a whole 60 Hz tick every frame.
+OtherClothFollowsFrameTime = true
+
+; Run it at 60 Hz instead, redrawing its last step in between. Without this,
+; Vamp's dog tags never come to rest above 60 fps.
+OtherClothOnTicks = true
+
 ; Substitute the real frame delta into the engine's shared simulation task
 ; timing, for the tasks that need it. Applies within cloth scope only: other
 ; solvers already receive a correct per-frame delta and are harmed by it.
@@ -81,6 +133,36 @@ ExcludeJacketFromTaskTiming = true
 ; Without this, Snake's bandana floats above his head at high framerates
 ; instead of draping.
 HairFixedStep = true
+
+; Whether the hair solver is held to a single substep per call. Set to false if
+; hair looks under-simulated in cutscenes, where the call rate drops to 60 Hz
+; and the clamp is no longer masked by the solver running every frame.
+HairClampSubsteps = true
+
+; Dumps a window of the hair instance to logs/hair-instance.txt each survey, for
+; comparing the same scene at two framerates. Diagnostic only.
+DumpHairInstance = false
+
+; Gates the global wind update to the engine's native 60 Hz tick. Without this,
+; wind pushes proportionally harder the higher the framerate, and light geometry
+; such as hair, pendants and loose cloth lifts and stays lifted.
+GateWind = true
+
+; Holds the Signal Interceptor's station text to the native 60 Hz tick. Its typing
+; and scrolling are counted in frames, so without this they run four times too
+; fast at 240.
+GateSignalInterceptor = true
+
+; Holds rigid-body physics to the step the world was tuned for, banking real
+; time and releasing it whole. Without this the constraint solver is stepped at
+; the frame rate, and small linked bodies such as pendants and chains jitter.
+FixPhysicsTiming = true
+
+; Diagnostic. Skips one solver's update entirely, so whatever stops moving on
+; screen is driven by that solver. Use it to attribute a garment or accessory to
+; the solver that owns it. Leave at none for play.
+;   none | clothmanager | clothproducer | hair | jacket | physics | wind
+FreezeSolver = none
 
 ; Which hair instance gets the fixed step, identified by its chain count. Only
 ; one instance needs it; the log reports every chain count it sees.
@@ -171,8 +253,35 @@ UnpackTimeoutMs = 30000
     }
 } // namespace
 
+const std::filesystem::path& config::Directory()
+{
+    return g_directory;
+}
+
+bool config::Reload()
+{
+    if (g_file.empty())
+        return false;
+
+    std::error_code ec;
+    const auto stamp = std::filesystem::last_write_time(g_file, ec);
+    if (ec || stamp == g_lastWrite)
+        return false;
+
+    logging::Info("config: reloading, the file changed on disk");
+    Load(g_file);
+    return true;
+}
+
 void config::Load(const std::filesystem::path& file)
 {
+    g_file = file;
+    g_directory = file.parent_path();
+
+    std::error_code stampError;
+    if (const auto stamp = std::filesystem::last_write_time(file, stampError); !stampError)
+        g_lastWrite = stamp;
+
     std::ifstream in(file);
     if (!in)
     {
@@ -238,6 +347,72 @@ void config::Load(const std::filesystem::path& file)
             if (!ParseBool(value, g_settings.gateCutscenes))
                 logging::Warn("config: GateCutscenes is not a boolean: '{}'", value);
         }
+        else if (key == "FreezeSolver")
+        {
+            std::string lowered(value);
+            std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+            using Solver = Settings::Solver;
+            if (lowered == "none")
+                g_settings.freezeSolver = Solver::None;
+            else if (lowered == "clothmanager")
+                g_settings.freezeSolver = Solver::ClothManager;
+            else if (lowered == "clothproducer")
+                g_settings.freezeSolver = Solver::ClothProducer;
+            else if (lowered == "hair")
+                g_settings.freezeSolver = Solver::Hair;
+            else if (lowered == "jacket")
+                g_settings.freezeSolver = Solver::Jacket;
+            else if (lowered == "physics")
+                g_settings.freezeSolver = Solver::Physics;
+            else if (lowered == "wind")
+                g_settings.freezeSolver = Solver::Wind;
+            else if (lowered == "othercloth")
+                g_settings.freezeSolver = Solver::OtherCloth;
+            else
+                logging::Warn("config: FreezeSolver does not name a solver: '{}'", value);
+
+            if (g_settings.freezeSolver != Solver::None)
+                logging::Warn("config: FreezeSolver is set to '{}'; this is a diagnostic and "
+                              "leaves that solver frozen",
+                              lowered);
+        }
+        else if (key == "FixActionTimers")
+        {
+            if (!ParseBool(value, g_settings.fixActionTimers))
+                logging::Warn("config: FixActionTimers is not a boolean: '{}'", value);
+        }
+        else if (key == "GateMashInput")
+        {
+            if (!ParseBool(value, g_settings.gateMashInput))
+                logging::Warn("config: GateMashInput is not a boolean: '{}'", value);
+        }
+        else if (key == "FixPhysicsTiming")
+        {
+            if (!ParseBool(value, g_settings.fixPhysicsTiming))
+                logging::Warn("config: FixPhysicsTiming is not a boolean: '{}'", value);
+        }
+        else if (key == "GateSignalInterceptor")
+        {
+            if (!ParseBool(value, g_settings.gateSignalInterceptor))
+                logging::Warn("config: GateSignalInterceptor is not a boolean: '{}'", value);
+        }
+        else if (key == "GateWind")
+        {
+            if (!ParseBool(value, g_settings.gateWind))
+                logging::Warn("config: GateWind is not a boolean: '{}'", value);
+        }
+        else if (key == "DumpHairInstance")
+        {
+            if (!ParseBool(value, g_settings.dumpHairInstance))
+                logging::Warn("config: DumpHairInstance is not a boolean: '{}'", value);
+        }
+        else if (key == "HairClampSubsteps")
+        {
+            if (!ParseBool(value, g_settings.hairClampSubsteps))
+                logging::Warn("config: HairClampSubsteps is not a boolean: '{}'", value);
+        }
         else if (key == "FixCameraTurnRate")
         {
             if (!ParseBool(value, g_settings.fixCameraTurnRate))
@@ -259,6 +434,83 @@ void config::Load(const std::filesystem::path& file)
                 g_settings.clothMode = Settings::ClothMode::Delta;
             else
                 logging::Warn("config: ClothMode must be gate or delta: '{}'", value);
+        }
+        else if (key == "DirectClothTiming")
+        {
+            std::string lowered(value);
+            std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lowered == "gate")
+                g_settings.directClothTiming = Settings::DirectClothTiming::Gate;
+            else if (lowered == "delta")
+                g_settings.directClothTiming = Settings::DirectClothTiming::Delta;
+            else if (lowered == "stock")
+                g_settings.directClothTiming = Settings::DirectClothTiming::Stock;
+            else
+                logging::Warn("config: DirectClothTiming must be gate, delta or stock: '{}'",
+                              value);
+        }
+        else if (key == "HairFollowsFrameTime")
+        {
+            if (!ParseBool(value, g_settings.hairFollowsFrameTime))
+                logging::Warn("config: HairFollowsFrameTime is not a boolean: '{}'", value);
+        }
+        else if (key == "ProbeTaskCaller")
+        {
+            const std::string text(value);
+            char* end = nullptr;
+            const unsigned long long parsed = std::strtoull(text.c_str(), &end, 16);
+            if (end == text.c_str() || (end && *end != '\0'))
+                logging::Warn("config: ProbeTaskCaller is not a hex address: '{}'", value);
+            else
+                g_settings.probeTaskCaller =
+                    parsed >= 0x140000000ull ? static_cast<uintptr_t>(parsed - 0x140000000ull)
+                                             : static_cast<uintptr_t>(parsed);
+        }
+        else if (key == "MotionTrace")
+        {
+            if (!ParseBool(value, g_settings.motionTrace))
+                logging::Warn("config: MotionTrace is not a boolean: '{}'", value);
+        }
+        else if (key == "WatchAddress")
+        {
+            const std::string text(value);
+            char* end = nullptr;
+            const unsigned long long parsed = std::strtoull(text.c_str(), &end, 16);
+            if (end == text.c_str() || (end && *end != '\0'))
+                logging::Warn("config: WatchAddress is not a hex address: '{}'", value);
+            else
+                g_settings.watchAddress = static_cast<uintptr_t>(parsed);
+        }
+        else if (key == "HairFollowsCutscene")
+        {
+            if (!ParseBool(value, g_settings.hairFollowsCutscene))
+                logging::Warn("config: HairFollowsCutscene is not a boolean: '{}'", value);
+        }
+        else if (key == "HairHoldPose")
+        {
+            if (!ParseBool(value, g_settings.hairHoldPose))
+                logging::Warn("config: HairHoldPose is not a boolean: '{}'", value);
+        }
+        else if (key == "OtherClothOnTicks")
+        {
+            if (!ParseBool(value, g_settings.otherClothOnTicks))
+                logging::Warn("config: OtherClothOnTicks is not a boolean: '{}'", value);
+        }
+        else if (key == "OtherClothFollowsFrameTime")
+        {
+            if (!ParseBool(value, g_settings.otherClothFollowsFrameTime))
+                logging::Warn("config: OtherClothFollowsFrameTime is not a boolean: '{}'", value);
+        }
+        else if (key == "ClothHoldPose")
+        {
+            if (!ParseBool(value, g_settings.clothHoldPose))
+                logging::Warn("config: ClothHoldPose is not a boolean: '{}'", value);
+        }
+        else if (key == "BandanaFollowsCutscene")
+        {
+            if (!ParseBool(value, g_settings.bandanaFollowsCutscene))
+                logging::Warn("config: BandanaFollowsCutscene is not a boolean: '{}'", value);
         }
         else if (key == "ClothFollowsCutscene")
         {

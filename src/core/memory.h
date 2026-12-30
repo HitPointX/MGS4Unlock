@@ -13,9 +13,9 @@
 
 namespace memory
 {
-    // Restores the original page protection on scope exit. The reference
-    // implementation calls VirtualProtect ad hoc and never restores, which
-    // leaves .rdata constant pools permanently writable.
+    // Restores the original page protection on scope exit. Changing it ad hoc
+    // and never restoring it would leave .rdata constant pools permanently
+    // writable.
     class ProtectGuard
     {
     public:
@@ -60,7 +60,7 @@ namespace memory
     uint8_t* Scan(const module_info::Section& section, std::string_view signature, size_t skip = 0);
 
     // Counts matches. Useful to assert a signature is unique before trusting it
-    // -- disambiguating by match ordinal (as the reference does) is fragile,
+    // -- disambiguating by match ordinal is fragile,
     // because any recompile that reorders functions silently changes meaning.
     size_t CountMatches(const module_info::Section& section, std::string_view signature);
 

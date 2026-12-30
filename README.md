@@ -6,7 +6,7 @@ The game ships with a "Max Frame Rate" setting offering 30, 40 and 60. This mod
 replaces that list with 30, 60, 120 and 240, makes the choice stick, and
 corrects the engine systems that do not scale correctly above 60.
 
-Current version: **0.8c** (beta)
+Current version: **0.9b** (beta)
 
 ## Status
 
@@ -27,8 +27,17 @@ Current version: **0.8c** (beta)
 | Snake's bandana | Corrected, verified at 120 and 240 |
 | Snake's jacket, gameplay and cutscenes | Corrected, verified at 240 |
 | Meryl's earring | Corrected, verified at 240 |
-| Camera turn smoothing | Corrected, crawl spaces pending confirmation |
-| Signal Interceptor display rate | Known fast at 240, not yet fixed |
+| Camera turning, look-around, lean and auto-follow | Corrected, pending confirmation in game |
+| Scripted timers (enemies left standing, sequences that never end) | Corrected, pending confirmation in game |
+| Button-mash prompts | Corrected, pending confirmation in game |
+| Pausing and resuming cutscenes | Corrected, pending confirmation in game |
+| Wind on light geometry | Corrected, pending confirmation in game |
+| Pendants and chains (rigid-body physics) | Corrected, pending confirmation in game |
+| Coats and accessories on the direct cloth solver | Corrected, pending confirmation in game |
+| Hair and chains other than the bandana, outside cutscenes | Corrected, pending confirmation in game |
+| Snake's bandana in cutscenes on a moving vehicle | Corrected, verified at 240 |
+| Hair, straps and gear flickering in cutscenes | Corrected, pending confirmation in game |
+| Signal Interceptor station text | Corrected, verified at 240 |
 | Stability | No crash seen in normal gameplay, testing ongoing |
 
 This is beta software. It writes to another process's memory and installs code
@@ -40,8 +49,9 @@ hooks. Do not use it in any online mode.
 - A display capable of the framerate you select. Selecting 120 on a 60 Hz panel
   will not produce 120 fps.
 
-Verified against game build `[Code]a84606af` (2026-08-25). Signatures are
-version sensitive; see [Game updates](#game-updates).
+Targets game build `[Code]6d450a00` (2026-10-27, Steam build 26451734), the
+current one at the time of writing. Earlier builds are no longer supported.
+Signatures are version sensitive; see [Game updates](#game-updates).
 
 ## Installation
 
@@ -70,7 +80,7 @@ Without it the mod loads nothing and the log file will not appear.
 `logs/MGS4Unlock.log` should open with something like:
 
 ```
-[I] MGS4Unlock v0.8c loaded, impersonating dbghelp.dll
+[I] MGS4Unlock v0.9b loaded, impersonating dbghelp.dll
 [I] proxy: forwarding to C:\windows\system32\dbghelp.dll (9 exports resolved, 0 missing)
 [I] picker: extended the menu from 3 to 4 options
 [I] timing: cutscene playback gated to its native 60 Hz tick
@@ -104,11 +114,21 @@ PatchPicker = true
 ; cutscenes run at double speed above 60 fps.
 GateCutscenes = true
 
-; Normalises the camera turn smoothing above 60 fps. The camera settles towards
-; where the stick points by a fixed fraction per frame, so above 60 it settles
-; sooner. Most obvious crawling through a duct, where it reads as the stick
-; being far too sensitive.
+; Normalises the player camera above 60 fps: stick turning, the look-around
+; offset, leaning, and the camera swinging back behind you. Without this they
+; all run faster the higher the framerate. Most obvious crawling through a duct,
+; where the camera reads as far too sensitive.
 FixCameraTurnRate = true
+
+; Corrects timers that count in 60 Hz units. Above 60 fps they round to zero on
+; every frame and never advance, so scripted moments that wait on one stall:
+; an enemy that should walk off stands still, a timed sequence never ends.
+FixActionTimers = true
+
+; Keeps button-mash prompts at their stock difficulty. Without this, the presses
+; needed are counted over a quarter of the time at 240 fps, which makes them
+; much harder to clear.
+GateMashInput = true
 
 ; Corrects character movement and animation speed above 60 fps. Without this,
 ; animation runs slow, slightly at 120 and noticeably at 240.
@@ -130,6 +150,32 @@ ClothMode = delta
 ; animation moving them advances at 60 Hz while the cloth simulates faster.
 ClothFollowsCutscene = true
 
+; How the direct cloth solver is timed. It drives some coats and accessories,
+; and stock it moves four times too fast at 240.
+;   gate  - simulate on native 60 Hz ticks, republish in between (default)
+;   delta - simulate every frame with the real frame time
+;   stock - leave it as shipped
+DirectClothTiming = gate
+
+; Give hair and chains other than Snake's bandana the real frame time. Without
+; this they move four times too fast at 240 outside cutscenes.
+HairFollowsFrameTime = true
+
+; Hold Snake's bandana to the cutscene's 60 Hz rate during cutscenes. Off by
+; default, because a bandana updated at 60 Hz trails behind a head that moves
+; every frame, as it does riding a vehicle, and reads as floating.
+BandanaFollowsCutscene = false
+
+; Hold other hair and chains to the cutscene's 60 Hz rate during cutscenes. Off
+; by default: on the frames hair is not simulated it snaps back to its animated
+; pose and flickers.
+HairFollowsCutscene = false
+
+; While strip cloth (hair strands, straps, dangling gear) runs at 60 Hz, give it
+; its last simulated pose on the frames in between instead of letting it snap
+; back to its animated pose. Without this it flickers.
+ClothHoldPose = true
+
 ; Substitute the real frame delta into the engine's shared simulation task
 ; timing, for the tasks that need it. Applies within cloth scope only: other
 ; solvers already receive a correct per-frame delta and are harmed by it.
@@ -150,6 +196,36 @@ ExcludeJacketFromTaskTiming = true
 ; Without this, Snake's bandana floats above his head at high framerates
 ; instead of draping.
 HairFixedStep = true
+
+; Whether the hair solver is held to a single substep per call. Set to false if
+; hair looks under-simulated in cutscenes, where the call rate drops to 60 Hz
+; and the clamp is no longer masked by the solver running every frame.
+HairClampSubsteps = true
+
+; Dumps a window of the hair instance to logs/hair-instance.txt each survey, for
+; comparing the same scene at two framerates. Diagnostic only.
+DumpHairInstance = false
+
+; Gates the global wind update to the engine's native 60 Hz tick. Without this,
+; wind pushes proportionally harder the higher the framerate, and light geometry
+; such as hair, pendants and loose cloth lifts and stays lifted.
+GateWind = true
+
+; Holds the Signal Interceptor's station text to the native 60 Hz tick. Its typing
+; and scrolling are counted in frames, so without this they run four times too
+; fast at 240.
+GateSignalInterceptor = true
+
+; Holds rigid-body physics to the step the world was tuned for, banking real
+; time and releasing it whole. Without this the constraint solver is stepped at
+; the frame rate, and small linked bodies such as pendants and chains jitter.
+FixPhysicsTiming = true
+
+; Diagnostic. Skips one solver's update entirely, so whatever stops moving on
+; screen is driven by that solver. Use it to attribute a garment or accessory to
+; the solver that owns it. Leave at none for play.
+;   none | clothmanager | clothproducer | hair | jacket | physics | wind
+FreezeSolver = none
 
 ; Which hair instance gets the fixed step, identified by its chain count. Only
 ; one instance needs it; the log reports every chain count it sees.
@@ -274,28 +350,70 @@ jewellery. It now applies to one instance, matched by chain count.
 
 **Fixed fractions that are not fixed rates.**
 
-*The camera* settles towards where the stick is pointing by exponential
-smoothing: `current += (target - current) * (1/3)` once per call, with no frame
-time involved. The fraction is per call rather than per unit of time, so the
-camera converges once per frame however long the frame was, and at 240 it
-arrives four times sooner. It reads as the stick being far too sensitive, most
-obviously in the confined crawl spaces where the camera is meant to move slowly.
+*The camera* is stepped once per frame by four small routines, and each goes
+wrong above 60 fps in its own way, which is why an earlier version that rescaled
+the camera update's whole effect by one factor was wrong in several places at
+once.
 
-The framerate independent form is `1 - (1 - 1/3) ^ (delta * 60)`, which is 1/3
-at 60 fps and about 0.096 at 240. The constant is shared with 78 other
-references and cannot be patched in place, so the correction works on the
-result: the step is linear in its factor, so rescaling the change the step made
-by the ratio of the corrected factor to the stock one gives exactly the value a
-correctly stepped smoothing would produce, without needing to know the target or
-either constant. Where the update changes nothing, the rescaled change is zero
-and the correction is inert.
+Turning integrates a velocity per axis: the velocity decays by a framerate
+independent factor and takes stick input scaled by frame time, which looks
+right, but it is then added to the view angle once per frame. Its per-frame
+value shrinks far less than the frame does, so at 240 the camera turned about
+3.5 times as fast. Scaling the turn speed by `(1 - 0.7071 ^ f) / (1 - 0.7071)`,
+where `f` is the frame's share of a 60 Hz frame, makes both the angle covered
+per second and the way the turn ramps up and down match 60 fps exactly. The
+angle is an integer and the fraction was discarded every frame. At 240 a gentle
+turn moves a quarter as far per frame as at 60, little enough to truncate to
+nothing, so a light stick deflection produced no turn at all. The fraction is
+now carried between frames.
 
-Two functions run this step. The second is a leaf carrying no unwind data, so it
-is absent from the exception directory and was not found by walking function
-boundaries; it was located by following references to the turn multiplier into a
-gap in that directory. It is the one driving the crawl spaces.
+The look-around offset settles toward the stick by a third per call, with no
+frame time involved, so it converged four times sooner at 240. Its framerate
+independent factor is `1 - (2/3) ^ f`. The constant is shared with dozens of
+unrelated references, so the correction is applied to the operand at the
+instruction that uses it.
 
-**The rule both categories point at.** A simulation must advance at the rate of
+Leaning against a wall or the side of a duct moves the offset by at most 40
+units per call. The engine's general case limits the same step to
+`40 * 60 * delta`, so it already shows the right form; the lean routine just
+lacks it, and now gets it. When the camera swings itself back behind the
+player, it does so by a fixed amount per call with no frame time either, and
+that step is scaled by `f` with the same fraction carry as turning.
+
+The crawl spaces combine three of these at once: slow turns, leaning into the
+walls, and the camera swinging back. That is why they showed the problem most.
+
+**Counters that round away at high framerates.**
+
+*Scripted timers* in several actors count elapsed time in 60 Hz units by taking
+the 300 Hz tick count, dividing by five in integer arithmetic, and multiplying
+by 50. At 60 fps a frame is five ticks and this is exact. Above 60 a frame is
+fewer than five, the division gives zero on every frame, and the timer never
+advances. An enemy scripted to walk off after a delay stands still, and a timed
+sequence never ends. Each of the 29 places doing this is rewritten in place to
+the exact equivalent that does not round, ten units per tick. Every register the
+original code leaves behind keeps its original value, apart from the one result
+that was wrong.
+
+*Button-mash prompts* record whether the button is held on each call and count
+presses within a fixed number of calls. The window is measured in calls rather
+than time, so at 240 it covers a quarter of the time and the same pressing
+rate falls short. The press history now advances only on native 60 Hz frames,
+which is exactly what it does at 60 fps.
+
+**Work that gating skipped by mistake.**
+
+Cutscene playback is gated to 60 Hz by skipping its update on the frames in
+between. That update also receives control messages, such as pause and resume,
+from buffers that turn over every rendered frame, so a message sent on a
+skipped frame was lost. A cutscene could ignore a pause, or refuse to resume.
+The update also keeps a pause clock that accumulates real per-frame time, so
+skipping three frames in four at 240 recorded a quarter of the pause, and the
+cutscene jumped ahead of its audio on resume. Messages on skipped frames are
+now collected and handed to the next update that runs, the pause clock runs on
+every frame, and a timeline restart is let through on any frame.
+
+**The rule all of this points at.** A simulation must advance at the rate of
 whatever moves its inputs, and a correction belongs on the systems that need it
 rather than on everything. Gating suits a system that owns its own timeline end
 to end, such as cutscene playback, and breaks a system that is one stage of a
@@ -436,14 +554,6 @@ in the way of 240.
 cloth in cutscenes animates at 60 with them. The engine offers no interpolation
 between cutscene states, so this is inherent to gating that system.
 
-**The Signal Interceptor display cycles about four times too fast at 240.**
-`Searching...` and the station names are localization strings, so this is the
-item's own display timer rather than a physics step. It does not pass through
-the shared simulation task timing: widening that substitution from cloth only to
-every task left the substitution count unchanged, meaning every task reaching
-that function is already a cloth task. Fixing it means locating the timer that
-drives the display. Cosmetic, and queued for 0.9.
-
 **The headdress and scarf are unverified since 0.8b.** They were originally
 credited to the shared task timing correction, which has since been rescoped to
 cloth solvers only. That credit was never isolated from the cloth changes that
@@ -472,6 +582,14 @@ launching with `PROTON_LOG=1` on Linux captures more detail.
 
 Signatures are tied to the executable's code layout, and the picker's array is
 found by content. A game update will likely invalidate the code signatures.
+
+The October 2026 update showed what else an update can move. The engine's frame
+timing struct gained a field, which shifted every value the timing fixes read
+from it. Those offsets are no longer written down: the struct's address and
+every field in it are read out of the instructions that use them at startup,
+and then cross-checked against the function that writes them. A layout change
+now shows up as a refusal in the log rather than as fixes quietly reading the
+wrong value.
 
 Failures are designed to be loud rather than silent. Every lookup logs whether
 it found exactly one match, the array's contents are validated before any write,

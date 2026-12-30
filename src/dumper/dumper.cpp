@@ -56,9 +56,9 @@ bool dumper::DumpSections(const std::filesystem::path& directory)
     std::filesystem::create_directories(directory, ec);
 
     // .data's virtual size is ~575 MB, almost all of it zeroed BSS. Only the
-    // portion backed by the file is of any interest, so cap it at the shipped
-    // raw size.
-    constexpr size_t kDataRawSize = 0x26d200;
+    // portion backed by the file is of any interest, so cap it at the raw size
+    // the section table gives, which changes from build to build.
+    const size_t kDataRawSize = module_info::Data().initialized().size;
 
     const bool text = DumpSection(directory / "text.bin", module_info::Text(), 0);
     const bool rdata = DumpSection(directory / "rdata.bin", module_info::RData(), 0);

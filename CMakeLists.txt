@@ -24,17 +24,25 @@ add_library(MGS4Unlock SHARED
     src/proxy/proxy.cpp
     src/proxy/${PROXY_TARGET}.def
     src/core/log.cpp
+    src/core/codescan.cpp
     src/core/config.cpp
     src/core/memory.cpp
     src/core/module.cpp
     src/core/pdata.cpp
     src/dumper/dumper.cpp
+    src/mgs4/actiontimer.cpp
     src/mgs4/camera.cpp
     src/mgs4/character.cpp
     src/mgs4/cloth.cpp
+    src/mgs4/frametiming.cpp
+    src/mgs4/mash.cpp
+    src/mgs4/physics.cpp
     src/mgs4/picker.cpp
     src/mgs4/savedsettings.cpp
     src/mgs4/timing.cpp
+    src/mgs4/wind.cpp
+    src/mgs4/interceptor.cpp
+    src/mgs4/motiontrace.cpp
 )
 
 target_include_directories(MGS4Unlock PRIVATE src)

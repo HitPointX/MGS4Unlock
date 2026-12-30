@@ -10,8 +10,8 @@ namespace mgs4
     // obvious at 240. Carrying the remainder between frames makes the long-run
     // average match elapsed time.
     //
-    // Takes the frame timing struct the cutscene fix already resolves.
-    bool InstallCharacterTiming(const void* frameTimingStruct);
+    // Requires frame_timing::Resolve to have succeeded.
+    bool InstallCharacterTiming();
 
     void LogCharacterCounters(double intervalSeconds);
 } // namespace mgs4

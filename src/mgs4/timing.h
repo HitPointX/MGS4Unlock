@@ -4,7 +4,9 @@ namespace mgs4
 {
     // Gates cutscene ("polygon demo") playback to the engine's native 60 Hz
     // tick, so it plays at the right speed while the game keeps rendering at
-    // the selected framerate. Requires .text to be decrypted first.
+    // the selected framerate. Commands sent to the cutscene on gated frames,
+    // the pause clock and timeline resets are carried across the gate rather
+    // than dropped. Requires frame_timing::Resolve to have succeeded.
     bool InstallCutsceneTimingFix();
 
     // Installs observation-only hooks on the other two cloth solvers (the
@@ -22,10 +24,4 @@ namespace mgs4
     // to 60 Hz, so anything anchored to cutscene animation has to run at that
     // rate too rather than at the frame rate.
     bool IsCutsceneAdvancing();
-
-    // The frame timing globals resolved by the cutscene fix, so other fixes can
-    // reuse them instead of resolving the same struct again. Null until
-    // InstallCutsceneTimingFix has succeeded.
-    const void* FrameTimingStruct();
-    const void* FrameTickDelta60();
 } // namespace mgs4

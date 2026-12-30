@@ -9,6 +9,9 @@ whole of .text.
 Run it against the output of rebuild_dump.py:
 
     mksig.py work/mgs4_decrypted.exe 0x14064bb70
+
+Pass --also with another build's image to find a signature that is unique in
+both, which is a useful check that the wildcarding generalises.
 """
 
 import argparse
@@ -16,9 +19,25 @@ import re
 import struct
 import sys
 
-TEXT_OFF = 0x400
-TEXT_VA = 0x140001000
-TEXT_SIZE = 0x165CF80
+IMAGE_BASE = 0x140000000
+
+
+def text_section(image: bytes):
+    """Returns (file offset, virtual address, size) of .text from the PE header.
+
+    Read from the image rather than hardcoded: a game update relinks the
+    executable and moves or resizes every section.
+    """
+    e_lfanew = struct.unpack_from("<I", image, 0x3C)[0]
+    count = struct.unpack_from("<H", image, e_lfanew + 6)[0]
+    optional = struct.unpack_from("<H", image, e_lfanew + 20)[0]
+    table = e_lfanew + 24 + optional
+    for i in range(count):
+        entry = table + i * 40
+        if image[entry : entry + 8].rstrip(b"\0") == b".text":
+            vsize, vaddr, _, raw = struct.unpack_from("<IIII", image, entry + 8)
+            return raw, IMAGE_BASE + vaddr, vsize
+    raise ValueError("no .text section")
 
 
 def wildcard_operands(image: bytes, va: int, length: int):
@@ -29,7 +48,8 @@ def wildcard_operands(image: bytes, va: int, length: int):
     (an over-specific signature fails loudly rather than matching the wrong
     function).
     """
-    off = TEXT_OFF + (va - TEXT_VA)
+    text_off, text_va, _ = text_section(image)
+    off = text_off + (va - text_va)
     raw = image[off : off + length]
     out: list = list(raw)
 
@@ -83,7 +103,8 @@ def render(sig) -> str:
 
 def count_matches(image: bytes, sig) -> int:
     pattern = b"".join(b"." if b is None else re.escape(bytes([b])) for b in sig)
-    text = image[TEXT_OFF : TEXT_OFF + TEXT_SIZE]
+    text_off, _, text_size = text_section(image)
+    text = image[text_off : text_off + text_size]
     return len(re.findall(pattern, text, re.S))
 
 
@@ -93,9 +114,12 @@ def main() -> int:
     ap.add_argument("va", type=lambda s: int(s, 0))
     ap.add_argument("--max", type=int, default=64, help="bytes to consider")
     ap.add_argument("--min", type=int, default=8, help="shortest prefix to try")
+    ap.add_argument("--also", action="append", default=[], metavar="IMAGE",
+                    help="another build the signature must also match exactly once")
     args = ap.parse_args()
 
     image = open(args.image, "rb").read()
+    others = [open(path, "rb").read() for path in args.also]
     full = wildcard_operands(image, args.va, args.max)
 
     for length in range(args.min, len(full) + 1):
@@ -107,7 +131,7 @@ def main() -> int:
         if not sig:
             continue
         n = count_matches(image, sig)
-        if n == 1:
+        if n == 1 and all(count_matches(other, sig) == 1 for other in others):
             print(f"unique at {length} bytes:\n{render(sig)}")
             return 0
 

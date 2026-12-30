@@ -2,15 +2,13 @@
 
 namespace mgs4
 {
-    // Normalises the camera turn rate above 60 fps.
+    // Normalises the player camera above 60 fps: stick turning, the
+    // look-around offset, leaning and auto-follow. Each is stepped once per
+    // frame in a way that runs faster the higher the framerate, and each needs
+    // its own form of correction; see camera.cpp.
     //
-    // The camera settles towards where the stick points by a fixed fraction per
-    // call, with no frame time involved, so it converges sooner the more often
-    // it runs. Most obvious where the camera moves slowly and deliberately, such
-    // as crawling through a duct.
-    //
-    // Takes the frame timing struct the cutscene fix already resolves.
-    bool InstallCameraTiming(const void* frameTimingStruct);
+    // Requires frame_timing::Resolve to have succeeded.
+    bool InstallCameraTiming();
 
     void LogCameraCounters(double intervalSeconds);
 } // namespace mgs4

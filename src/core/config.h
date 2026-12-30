@@ -32,11 +32,19 @@ namespace config
         // this, cutscenes play at double speed above 60 fps.
         bool gateCutscenes = true;
 
-        // Normalises the camera turn smoothing above 60 fps. The camera
-        // settles towards where the stick points by a fixed fraction per call
-        // with no frame time involved, so it converges sooner the more often it
-        // runs.
+        // Normalises the player camera above 60 fps: stick turning, the
+        // look-around offset, leaning and auto-follow. Read live, so it can be
+        // toggled from the ini while the game runs.
         bool fixCameraTurnRate = true;
+
+        // Rewrites the timers that convert the 300 Hz tick to 60 Hz units by
+        // integer division, which rounds every frame to zero above 60 fps.
+        // Applied once at startup; a change needs a relaunch.
+        bool fixActionTimers = true;
+
+        // Advances button-mash press history only on native 60 Hz frames, so
+        // its window covers the time it does at 60 fps. Read live.
+        bool gateMashInput = true;
 
         // Corrects character movement and animation speed above 60 fps, by
         // carrying the fractional part of the 300 Hz character tick between
@@ -80,6 +88,79 @@ namespace config
         // cutscenes while behaving correctly in gameplay.
         bool clothFollowsCutscene = true;
 
+        // How the direct cloth solver is timed. Its owner asks the task timing
+        // for a step with no substep limit, and that never reports less than
+        // one 60 Hz tick, so stock it moves four times too fast at 240.
+        //
+        //   Gate  - run it on native 60 Hz ticks only. On the frames between,
+        //           its owner still runs with simulation skipped, and its bones
+        //           and transform are republished from the last step, which is
+        //           what the solver's own tail does.
+        //   Delta - run it every frame with the real frame time.
+        //   Stock - leave it as shipped.
+        //
+        // Read live.
+        enum class DirectClothTiming
+        {
+            Gate,
+            Delta,
+            Stock,
+        };
+        DirectClothTiming directClothTiming = DirectClothTiming::Gate;
+
+        // Give hair and chain instances other than the fixed-step one the real
+        // frame time. Stock they advance one whole 60 Hz tick per frame. Read
+        // live.
+        bool hairFollowsFrameTime = true;
+
+        // Hold the fixed-step hair instance (Snake's bandana) to the cutscene's
+        // 60 Hz rate during cutscenes, as other hair is. Off by default: a
+        // bandana updated at 60 Hz trails a head that moves every frame, which
+        // it does whenever a character rides a moving vehicle. Read live.
+        bool bandanaFollowsCutscene = false;
+
+        // Hold other hair and chain instances to the cutscene's 60 Hz rate
+        // during cutscenes. Off by default: on the frames a hair solver does
+        // not run, the animation's rest pose shows through, and the hair
+        // flickers. Run every frame on the real frame time, it cannot. Read
+        // live.
+        bool hairFollowsCutscene = false;
+
+        // On frames where strip cloth is gated, give each bone tip its last
+        // simulated pose back, carried along with its anchor. Without this the
+        // animation's rest pose shows on those frames and hair, straps and
+        // dangling gear flicker. Read live.
+        bool clothHoldPose = true;
+
+        // Run hair (Snake's bandana, Otacon's bangs and the like) on native
+        // 60 Hz ticks only, and on the frames in between give it its last
+        // simulated pose back, carried along with the head. When off, hair
+        // uses the per-frame settings above. Read live.
+        bool hairHoldPose = true;
+
+        // Give the second resident cloth owner (Naomi's hair, among others)
+        // the real frame time as one step instead of a whole tick every frame.
+        // Read live.
+        bool otherClothFollowsFrameTime = true;
+
+        // Run that solver on native 60 Hz ticks instead, republishing its last
+        // step on the frames in between. Takes precedence over the setting
+        // above. Read live.
+        bool otherClothOnTicks = true;
+
+        // Diagnostic: the address (as in the survey's task timing callers line)
+        // of one caller to hand the real frame time as a single step. 0 is off.
+        // Read live.
+        uintptr_t probeTaskCaller = 0;
+
+        // Diagnostic: track every bone the cloth and hair hooks can see and log
+        // the ones that keep reversing direction. Read live.
+        bool motionTrace = false;
+
+        // Diagnostic: hardware write watchpoint on this address (hex), with the
+        // writing instructions logged by rate. 0 is off. Read live.
+        uintptr_t watchAddress = 0;
+
         // Substitute the real frame delta into the engine's shared simulation
         // task timing, for the tasks that need it.
         //
@@ -98,10 +179,7 @@ namespace config
         //
         // All was tried first and appeared to break the jacket and coats. That
         // was really the jacket inheriting cloth's treatment through a nested
-        // scope, which is now excluded properly, so All may be safe. It is worth
-        // testing because some systems outside cloth do want the correction:
-        // the Signal Interceptor display animates about four times too fast at
-        // 240 and is not cloth.
+        // scope, which is now excluded properly, so All may be safe.
         enum class TaskTimingScope
         {
             Cloth,
@@ -120,6 +198,50 @@ namespace config
         // gravity scales down with the step while the chain constraints keep
         // their stiffness, so the chain never settles.
         bool hairFixedStep = true;
+
+        // Whether the hair solver is held to a single substep. This was applied
+        // unconditionally alongside the fixed step. In gameplay it is masked by
+        // the solver being called every frame; in a gated cutscene the call rate
+        // drops to stock and the clamp is the only thing left that differs from
+        // a stock 60 Hz frame.
+        bool hairClampSubsteps = true;
+
+        // Dumps a window of the hair instance each survey, for comparing the
+        // same scene at two framerates. Diagnostic only, off by default.
+        bool dumpHairInstance = false;
+
+        // Gates the global wind update to the native 60 Hz tick. Wind owns its
+        // own timeline, so unlike cloth it is correct to gate rather than to
+        // rescale. Without this, light geometry takes proportionally more push
+        // the higher the framerate.
+        bool gateWind = true;
+
+        // Runs the Signal Interceptor's station text on the native 60 Hz tick.
+        // Its typing and scrolling are counted in calls. Read live.
+        bool gateSignalInterceptor = true;
+
+        // Holds rigid-body physics to the world's own fixed step. A constraint
+        // solver run with an undersized step converges differently rather than
+        // more finely, which small linked bodies such as pendants show as
+        // jitter.
+        bool fixPhysicsTiming = true;
+
+        // Diagnostic. Skips one solver's update entirely so whatever stops
+        // moving on screen is known to be driven by it. This is the only
+        // reliable way to attribute a specific garment or accessory to a
+        // solver: every other route is inference.
+        enum class Solver
+        {
+            None,
+            ClothManager,
+            ClothProducer,
+            Hair,
+            Jacket,
+            Physics,
+            Wind,
+            OtherCloth,
+        };
+        Solver freezeSolver = Solver::None;
 
         // Which hair instance gets the fixed step, identified by its chain
         // count. Only one instance needs it. Applying it to every instance puts
@@ -154,6 +276,14 @@ namespace config
     // Reads the ini next to our DLL, writing a commented default file if none
     // exists. Missing or malformed keys keep their defaults.
     void Load(const std::filesystem::path& file);
+
+    // Re-reads the file Load was given. Returns true if it had changed since
+    // the last read. Lets a setting be changed while the game runs, which keeps
+    // an experiment from costing a relaunch and the scene being tested.
+    bool Reload();
+
+    // The directory the ini was loaded from, for writing diagnostics beside it.
+    const std::filesystem::path& Directory();
 
     const Settings& Get();
 } // namespace config

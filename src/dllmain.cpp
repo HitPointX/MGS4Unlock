@@ -9,17 +9,24 @@
 #include "core/module.h"
 #include "core/pdata.h"
 #include "dumper/dumper.h"
+#include "mgs4/actiontimer.h"
+#include "mgs4/motiontrace.h"
 #include "mgs4/camera.h"
 #include "mgs4/character.h"
 #include "mgs4/cloth.h"
+#include "mgs4/frametiming.h"
+#include "mgs4/interceptor.h"
+#include "mgs4/mash.h"
 #include "mgs4/picker.h"
 #include "mgs4/savedsettings.h"
+#include "mgs4/physics.h"
+#include "mgs4/wind.h"
 #include "mgs4/timing.h"
 #include "proxy/proxy.h"
 
 namespace
 {
-    constexpr const char* kVersion = "0.8c";
+    constexpr const char* kVersion = "0.9b";
 
     HMODULE g_self = nullptr;
 
@@ -116,6 +123,12 @@ namespace
                 logging::Error("picker: the menu will keep its stock three options");
         }
 
+        // Everything below reads the engine's frame timing. Its layout changed
+        // between game updates, so it is resolved from code and cross-checked
+        // once. Each fix refuses to install without it.
+        if (!mgs4::frame_timing::Resolve())
+            logging::Error("frame timing: unresolved, no timing fix will be installed");
+
         if (settings.gateCutscenes)
         {
             if (!mgs4::InstallCutsceneTimingFix())
@@ -126,10 +139,9 @@ namespace
             logging::Info("timing: cutscene gating disabled by config");
         }
 
-        // Character timing also depends on the frame timing struct.
         if (settings.fixCharacterTiming)
         {
-            if (!mgs4::InstallCharacterTiming(mgs4::FrameTimingStruct()))
+            if (!mgs4::InstallCharacterTiming())
                 logging::Error("character: animation will run slow above 60 fps");
         }
         else
@@ -139,21 +151,55 @@ namespace
 
         if (settings.fixCameraTurnRate)
         {
-            if (!mgs4::InstallCameraTiming(mgs4::FrameTimingStruct()))
+            if (!mgs4::InstallCameraTiming())
                 logging::Error("camera: the camera will turn fast above 60 fps");
         }
 
-        // Cloth timing depends on the frame timing globals the cutscene fix
-        // resolves, so it has to come after it.
+        if (settings.fixActionTimers)
+        {
+            if (!mgs4::InstallActionTimerFix())
+                logging::Error("timers: some scripted timers will stall above 60 fps");
+        }
+        else
+        {
+            logging::Info("timers: action timer fix disabled by config");
+        }
+
+        // Installed regardless of the setting, which is read live.
+        if (!mgs4::InstallMashTiming())
+            logging::Error("mash: button-mash prompts will be harder above 60 fps");
+
         if (settings.gateCloth)
         {
-            if (!mgs4::InstallClothTiming(mgs4::FrameTimingStruct(), mgs4::FrameTickDelta60()))
+            if (!mgs4::InstallClothTiming())
                 logging::Error("cloth: cloth will sway fast above 60 fps");
         }
         else
         {
             logging::Info("cloth: cloth timing disabled by config");
         }
+
+        if (settings.gateWind)
+        {
+            if (!mgs4::InstallWindTimingFix())
+                logging::Error("wind: light geometry will be over-pushed above 60 fps");
+        }
+        else
+        {
+            logging::Info("wind: wind gating disabled by config");
+        }
+
+        if (settings.fixPhysicsTiming)
+        {
+            if (!mgs4::InstallPhysicsTiming())
+                logging::Error("physics: rigid bodies will jitter above 60 fps");
+        }
+
+        // Installed regardless of the setting, which is read live.
+        if (!mgs4::InstallInterceptorTiming())
+            logging::Error("interceptor: station text will cycle fast above 60 fps");
+
+        mgs4::motion_trace::Install();
 
         if (settings.clothDiagnostics)
             mgs4::InstallClothDiagnostics();
@@ -175,6 +221,11 @@ namespace
         {
             ::Sleep(1000);
             ++tick;
+
+            // Picking up an edited ini while the game runs means a setting can
+            // be changed without a relaunch, which matters most when the scene
+            // being tested is hard to get back to.
+            config::Reload();
 
             if (followMenu)
             {
@@ -200,6 +251,11 @@ namespace
                 mgs4::LogCameraCounters(interval);
                 mgs4::LogTimingCounters(interval);
                 mgs4::LogClothCounters(interval);
+                mgs4::LogWindCounters(interval);
+                mgs4::LogInterceptorCounters(interval);
+                mgs4::LogPhysicsCounters(interval);
+                mgs4::LogMashCounters(interval);
+                mgs4::motion_trace::Log(interval);
             }
 
             if (tick % 30 == 0 && settings.patchPicker)

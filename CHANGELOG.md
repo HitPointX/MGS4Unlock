@@ -3,8 +3,150 @@
 Versions run `0.1a` through `0.7a` in alpha, `0.7b` onward in beta, and `1.0r`
 at release. `0.8` covers physics work; `0.9` covers everything else. Each version covers a chunk of work rather than a single commit.
 
-All work targets game build `[Code]a84606af` (2026-08-25),
-`mgs4.exe` md5 `48e656dae7fb7e85ec162d25aa7a311f`.
+From 0.9b, work targets game build `[Code]6d450a00` (2026-10-27, Steam build
+26451734), `mgs4.exe` md5 `8d3bd83ed2a6a1973774c920588e0d16`. Earlier versions
+target `[Code]a84606af` (2026-08-25), md5 `48e656dae7fb7e85ec162d25aa7a311f`.
+
+---
+
+## 0.9b, the October update, the camera, and timers that stood still
+
+Support for the October 2026 game update, a rebuilt camera correction, and
+fixes for several systems that had never been addressed.
+
+### The game update
+
+Two signatures broke and, less visibly, the engine's frame timing struct gained
+a field, which moved every value the timing fixes read from it. Hardcoded
+offsets into that struct would have kept "working" while reading the wrong
+fields. Its address and every field in it are now read out of the instructions
+that use them, then checked against the function that writes them; if the two
+disagree, no timing fix is installed. The cutscene fields used below are
+resolved the same way.
+
+### The camera
+
+The 0.8c correction rescaled the camera update's whole change by one factor.
+That was wrong in both directions: the default mode's step is already limited
+by frame time, so it was being slowed when it was correct, while the routines
+that were actually too fast were never corrected at all. The smoothing leaf 0.8c
+credited with driving the crawl spaces turned out to be unreachable; nothing in
+the game calls it, and the update has since removed it.
+
+Each routine now gets the correction its own form needs:
+
+- Turning: the velocity integrator's speed is scaled so the angle covered per
+  second, and how the turn ramps, match 60 fps exactly. The camera previously
+  turned about 3.5 times too fast at 240. The fractional angle is carried
+  between frames, so slow turns no longer truncate to nothing.
+- Look-around: the per-call smoothing factor is made framerate independent.
+- Lean: the per-call limit is scaled by frame time, the form the engine already
+  uses for the same step elsewhere.
+- Auto-follow: the per-call swing back behind the player is scaled by frame
+  time, with the same fraction carry.
+
+The crawl spaces exercise turning, leaning and auto-follow together.
+
+### Scripted timers
+
+Twenty-nine places convert the 300 Hz tick to 60 Hz units by integer division.
+Above 60 fps that rounds to zero every frame and the timer never advances. This
+is what left enemies standing where they should walk off, and timed sequences
+that never ended. Each is rewritten in place to the exact equivalent without the
+rounding. The rewrite was checked by executing every original and rewritten
+sequence natively over the full range of tick counts and comparing all
+registers and flags. New setting: `FixActionTimers`.
+
+### Button-mash prompts
+
+The press window is counted in calls, so at 240 it covered a quarter of the
+time and prompts were much harder to clear. Press history now advances only on
+native 60 Hz frames. New setting: `GateMashInput`.
+
+### Cutscene control
+
+Gating cutscene playback dropped commands sent to the cutscene on skipped
+frames, so pause and resume could be ignored, and recorded only part of a
+pause, so the cutscene jumped ahead of its audio on resume. Commands are now
+carried to the next update that runs, the pause clock runs every frame, and
+timeline restarts are let through on any frame.
+
+### Wind and rigid-body physics
+
+Wind is gated to the native 60 Hz tick, so light geometry no longer takes
+proportionally more push at higher framerates (`GateWind`). Rigid-body physics
+is held to the world's own fixed step by banking real time and releasing whole
+steps, which stops small linked bodies such as pendants from jittering
+(`FixPhysicsTiming`). At or near the world's own rate, frames pass through
+untouched.
+
+### Coats, hair and chains moving too fast
+
+Two solvers were still advancing a whole 60 Hz step on every frame, which is
+four times their speed at 240. Both come down to the same engine behaviour: the
+shared task timing never reports less than one 60 Hz tick for a frame.
+
+- The direct cloth solver, which drives some coats and accessories, asks for
+  its step from an owner routine that the cloth correction never reached. It
+  now simulates on native 60 Hz ticks only. On the frames between, its owner
+  still runs with simulation skipped, and the solver's own closing work is
+  repeated against the buffer it last wrote: its bones are republished and its
+  transform is copied into the slot the renderer draws from. Skipping that
+  work is what left a doubled garment when this solver was gated in 0.8b.
+  Every offset involved is read from the solver's instructions. New setting:
+  `DirectClothTiming`.
+- Hair and chain instances other than Snake's bandana took the stock step
+  outside cutscenes. They now get the real frame time, which the hair solver
+  turns into one substep worth the right fraction of a tick. New setting:
+  `HairFollowsFrameTime`.
+
+### Snake's bandana in cutscenes
+
+The bandana was held to the cutscene's 60 Hz rate like other hair. A character
+riding a vehicle moves every frame even during a cutscene, so a bandana updated
+60 times a second trailed behind the head. It now steps every frame in
+cutscenes as it does in gameplay. New setting: `BandanaFollowsCutscene`.
+
+### Flicker on hair, straps and gear in cutscenes
+
+Gating a bone-driven solver to 60 Hz has a cost that is easy to miss. The
+character's animation writes its rest pose into the bone palette every frame,
+and a solver overwrites the bones it drives only on the frames it runs. On the
+frames in between, the rest pose shows, so hair and dangling gear alternate
+between two shapes several times per 60 Hz tick. At high framerates that reads
+as flicker, or as a faint second copy.
+
+- Strip cloth now keeps each solve's result, with the anchor bone it was solved
+  against. On the frames in between, every tip the animation reset is given its
+  last simulated pose back, carried along by however far its anchor has moved.
+  A tip is only written if it holds exactly the animation's rest pose, so a
+  bone owned by anything else is never touched. Solves are captured where they
+  complete, including those handed to a worker job. New setting:
+  `ClothHoldPose`.
+- Hair and chains other than the bandana are no longer gated in cutscenes. They
+  run every frame on the real frame time, so there is no frame for the rest
+  pose to show through. New setting: `HairFollowsCutscene`.
+
+### Signal Interceptor text
+
+The Signal Interceptor types out station names one character every 8 frames and
+scrolls its list every 60, so at 240 both ran four times too fast. Its text
+update now runs on native 60 Hz frames only. New setting:
+`GateSignalInterceptor`.
+
+### Crash at startup with a high framerate saved
+
+The hook that lets a rate above 60 through the engine's clamp resumed at the
+wrong address, so the game crashed within a second of launch whenever it applied
+the saved rate after the hook was in place. Usually the game got there first,
+which made the crash look random. The hook now resumes at the clamp's own store
+instruction, and checks that instruction before installing.
+
+### Smaller changes
+
+- Settings are re-read from the ini once a second while the game runs.
+- The section dumper takes `.data`'s size from the section table rather than a
+  constant.
 
 ---
 

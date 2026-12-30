@@ -10,9 +10,8 @@ namespace mgs4
     // on different clocks, which shows on screen as two overlapping layers of
     // the same garment. See cloth.cpp for the full reasoning.
     //
-    // Takes the frame timing globals the cutscene fix already resolves, rather
-    // than resolving them again.
-    bool InstallClothTiming(const void* frameTimingStruct, const void* frameTickDelta60);
+    // Requires frame_timing::Resolve to have succeeded.
+    bool InstallClothTiming();
 
     void LogClothCounters(double intervalSeconds);
 
