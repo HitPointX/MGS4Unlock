@@ -176,6 +176,18 @@ HairFollowsCutscene = false
 ; back to its animated pose. Without this it flickers.
 ClothHoldPose = true
 
+; Run hair (Snake's bandana, Otacon's bangs) at 60 Hz, holding its last pose,
+; carried along with the head, on the frames in between.
+HairHoldPose = true
+
+; Give the second resident cloth solver (Naomi's hair, among others) the real
+; frame time instead of a whole 60 Hz tick every frame.
+OtherClothFollowsFrameTime = true
+
+; Run it at 60 Hz instead, redrawing its last step in between. Without this,
+; Vamp's dog tags never come to rest above 60 fps.
+OtherClothOnTicks = true
+
 ; Substitute the real frame delta into the engine's shared simulation task
 ; timing, for the tasks that need it. Applies within cloth scope only: other
 ; solvers already receive a correct per-frame delta and are harmed by it.
