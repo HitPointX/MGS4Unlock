@@ -28,6 +28,32 @@ namespace
 {
     std::mutex g_mutex;
     std::FILE* g_file = nullptr;
+
+    // The file is truncated on every launch, but a long session would otherwise
+    // grow it without limit. Routine lines stop short of the cap so that there
+    // is still room for warnings and errors, and nothing is written past it.
+    constexpr size_t kMaximumBytes = 10 * 1024 * 1024;
+    constexpr size_t kRoutineBytes = 9 * 1024 * 1024;
+    size_t g_written = 0;
+    bool g_routineStopped = false;
+
+    // Writes one line if it fits below the limit. Called with g_mutex held.
+    bool WriteLine(const std::tm& tm, int ms, char level, std::string_view message, size_t limit)
+    {
+        // "[HH:MM:SS.mmm] [L] " is 19 characters. The line ending is counted as
+        // two because the file is in text mode, which writes CR LF.
+        constexpr size_t kOverhead = 19 + 2;
+        const size_t size = message.size() + kOverhead;
+        if (g_written + size > limit)
+            return false;
+
+        std::fprintf(g_file, "[%02d:%02d:%02d.%03d] [%c] %.*s\n", tm.tm_hour, tm.tm_min,
+                     tm.tm_sec, ms, level, static_cast<int>(message.size()), message.data());
+        // Flushed every line: if the game hard-crashes we still want the last entry.
+        std::fflush(g_file);
+        g_written += size;
+        return true;
+    }
 } // namespace
 
 void logging::Open(const std::filesystem::path& file)
@@ -39,6 +65,8 @@ void logging::Open(const std::filesystem::path& file)
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
     g_file = _wfopen(file.c_str(), L"w");
+    g_written = 0;
+    g_routineStopped = false;
 }
 
 void logging::Close()
@@ -64,11 +92,19 @@ void logging::Write(char level, std::string_view message)
     std::tm tm{};
     ::localtime_s(&tm, &tt);
 
-    std::fprintf(g_file, "[%02d:%02d:%02d.%03d] [%c] %.*s\n", tm.tm_hour, tm.tm_min, tm.tm_sec,
-                 static_cast<int>(ms.count()), level, static_cast<int>(message.size()),
-                 message.data());
-    // Flushed every line: if the game hard-crashes we still want the last entry.
-    std::fflush(g_file);
+    const int millis = static_cast<int>(ms.count());
+    if (level == 'W' || level == 'E')
+    {
+        WriteLine(tm, millis, level, message, kMaximumBytes);
+        return;
+    }
+
+    if (g_routineStopped || WriteLine(tm, millis, level, message, kRoutineBytes))
+        return;
+
+    g_routineStopped = true;
+    WriteLine(tm, millis, 'W', "log: size limit reached, only warnings and errors from here on",
+              kMaximumBytes);
 }
 
 void logging::Address(std::string_view name, uintptr_t address)

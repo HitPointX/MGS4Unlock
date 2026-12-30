@@ -145,6 +145,8 @@ instruction, and checks that instruction before installing.
 ### Smaller changes
 
 - Settings are re-read from the ini once a second while the game runs.
+- The log is capped at 10 MB per session. Routine lines stop at 9 MB, which
+  leaves room for warnings and errors.
 - The section dumper takes `.data`'s size from the section table rather than a
   constant.
 
