@@ -9,6 +9,29 @@ target `[Code]a84606af` (2026-08-25), md5 `48e656dae7fb7e85ec162d25aa7a311f`.
 
 ---
 
+## 0.9c, the motorcycle chase crash
+
+At 240 fps the game could crash during the motorcycle chase with Big Mama.
+
+A breaking object scatters gravel for its first 0.15 seconds, spawning three
+effects every frame, and each effect holds one of 1023 index buffers for 6
+seconds. At 60 fps that is about 27 per object; at 240 it is about 108. The
+intro alone has over 300 in use, so on that footing about seven objects breaking
+close together would use up the pool. The engine does not check for that, and
+wrote through slot -1.
+
+- The gravel now spawns on native 60 Hz frames only, which also restores the
+  stock amount of it. New setting: `GateDebris`.
+- New effects of this kind are declined while 64 or fewer index buffers are
+  left. The engine already allows for an effect failing to create. The first
+  time it happens is logged as a warning.
+- The survey log reports effects created and declined, and the peak number of
+  index buffers in use.
+
+Played through at 240 since, on into Shadow Moses, without crashing.
+
+---
+
 ## 0.9b, the October update, the camera, and timers that stood still
 
 Support for the October 2026 game update, a rebuilt camera correction, and

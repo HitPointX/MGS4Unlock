@@ -15,6 +15,7 @@
 #include "mgs4/character.h"
 #include "mgs4/cloth.h"
 #include "mgs4/frametiming.h"
+#include "mgs4/effects.h"
 #include "mgs4/interceptor.h"
 #include "mgs4/mash.h"
 #include "mgs4/picker.h"
@@ -26,7 +27,7 @@
 
 namespace
 {
-    constexpr const char* kVersion = "0.9b";
+    constexpr const char* kVersion = "0.9c";
 
     HMODULE g_self = nullptr;
 
@@ -199,6 +200,10 @@ namespace
         if (!mgs4::InstallInterceptorTiming())
             logging::Error("interceptor: station text will cycle fast above 60 fps");
 
+        // Installed regardless of the setting, which is read live.
+        if (!mgs4::InstallEffectFixes())
+            logging::Error("effects: heavy debris may crash the game above 60 fps");
+
         mgs4::motion_trace::Install();
 
         if (settings.clothDiagnostics)
@@ -253,6 +258,7 @@ namespace
                 mgs4::LogClothCounters(interval);
                 mgs4::LogWindCounters(interval);
                 mgs4::LogInterceptorCounters(interval);
+                mgs4::LogEffectCounters(interval);
                 mgs4::LogPhysicsCounters(interval);
                 mgs4::LogMashCounters(interval);
                 mgs4::motion_trace::Log(interval);

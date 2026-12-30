@@ -153,6 +153,11 @@ GateWind = true
 ; fast at 240.
 GateSignalInterceptor = true
 
+; Holds the gravel thrown out by breaking scenery to the native 60 Hz tick. It is
+; spawned every frame, so without this there is four times too much of it at 240,
+; which could crash the game in the motorcycle chase.
+GateDebris = true
+
 ; Holds rigid-body physics to the step the world was tuned for, banking real
 ; time and releasing it whole. Without this the constraint solver is stepped at
 ; the frame rate, and small linked bodies such as pendants and chains jitter.
@@ -392,6 +397,11 @@ void config::Load(const std::filesystem::path& file)
         {
             if (!ParseBool(value, g_settings.fixPhysicsTiming))
                 logging::Warn("config: FixPhysicsTiming is not a boolean: '{}'", value);
+        }
+        else if (key == "GateDebris")
+        {
+            if (!ParseBool(value, g_settings.gateDebris))
+                logging::Warn("config: GateDebris is not a boolean: '{}'", value);
         }
         else if (key == "GateSignalInterceptor")
         {

@@ -6,7 +6,7 @@ The game ships with a "Max Frame Rate" setting offering 30, 40 and 60. This mod
 replaces that list with 30, 60, 120 and 240, makes the choice stick, and
 corrects the engine systems that do not scale correctly above 60.
 
-Current version: **0.9b** (beta)
+Current version: **0.9c** (beta)
 
 ## Status
 
@@ -38,7 +38,8 @@ Current version: **0.9b** (beta)
 | Snake's bandana in cutscenes on a moving vehicle | Corrected, verified at 240 |
 | Hair, straps and gear flickering in cutscenes | Corrected, pending confirmation in game |
 | Signal Interceptor station text | Corrected, verified at 240 |
-| Stability | No crash seen in normal gameplay, testing ongoing |
+| Debris from breaking scenery | Corrected, verified at 240 |
+| Stability | Motorcycle chase crash fixed in 0.9c, verified at 240, testing ongoing |
 
 This is beta software. It writes to another process's memory and installs code
 hooks. Do not use it in any online mode.
@@ -80,7 +81,7 @@ Without it the mod loads nothing and the log file will not appear.
 `logs/MGS4Unlock.log` should open with something like:
 
 ```
-[I] MGS4Unlock v0.9b loaded, impersonating dbghelp.dll
+[I] MGS4Unlock v0.9c loaded, impersonating dbghelp.dll
 [I] proxy: forwarding to C:\windows\system32\dbghelp.dll (9 exports resolved, 0 missing)
 [I] picker: extended the menu from 3 to 4 options
 [I] timing: cutscene playback gated to its native 60 Hz tick
@@ -227,6 +228,11 @@ GateWind = true
 ; and scrolling are counted in frames, so without this they run four times too
 ; fast at 240.
 GateSignalInterceptor = true
+
+; Holds the gravel thrown out by breaking scenery to the native 60 Hz tick. It is
+; spawned every frame, so without this there is four times too much of it at 240,
+; which could crash the game in the motorcycle chase.
+GateDebris = true
 
 ; Holds rigid-body physics to the step the world was tuned for, banking real
 ; time and releasing it whole. Without this the constraint solver is stepped at
@@ -575,10 +581,13 @@ they are not, the `TaskTimingScope` setting is the first thing to try.
 **Naomi's necklace still sways further than it should.** Cosmetic, and much
 improved from where it started.
 
-**Stability has had limited testing.** No crash has been seen in normal
-gameplay so far, across most of Act 1 and Act 2 at 120 and 240.
+**Stability has had limited testing.** One crash has been seen in normal
+gameplay: at 240, breaking scenery in the motorcycle chase could spawn enough
+gravel to exhaust an engine buffer pool. 0.9c corrects the spawn rate and
+declines new effects before the pool runs out. The chase has since been played
+through at 240 without crashing.
 
-One real crash was found and fixed during development: a mid-function redirect
+Another crash was found and fixed during development: a mid-function redirect
 left a callee-saved register holding a stale value, which surfaced as a fault
 over a megabyte away in unrelated code, because the bad value propagated
 outward until something used it as a pointer.

@@ -41,6 +41,7 @@ add_library(MGS4Unlock SHARED
     src/mgs4/savedsettings.cpp
     src/mgs4/timing.cpp
     src/mgs4/wind.cpp
+    src/mgs4/effects.cpp
     src/mgs4/interceptor.cpp
     src/mgs4/motiontrace.cpp
 )

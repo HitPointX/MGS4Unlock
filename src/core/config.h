@@ -220,6 +220,11 @@ namespace config
         // Its typing and scrolling are counted in calls. Read live.
         bool gateSignalInterceptor = true;
 
+        // Holds the gravel thrown out by breaking scenery to the native 60 Hz
+        // tick. It spawns per call, and at 240 enough of it exhausts an engine
+        // buffer pool and crashes the game. Read live.
+        bool gateDebris = true;
+
         // Holds rigid-body physics to the world's own fixed step. A constraint
         // solver run with an undersized step converges differently rather than
         // more finely, which small linked bodies such as pendants show as
